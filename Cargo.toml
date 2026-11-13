@@ -1,0 +1,38 @@
+[package]
+name = "gta-model-viewer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Fast native viewer for GTA V models and textures (.ydr .yft .ydd .ytd)"
+license = "MIT"
+repository = "https://github.com/rpatty-dev/gta-model-viewer"
+readme = "README.md"
+keywords = ["gta", "fivem", "ydr", "yft", "viewer"]
+categories = ["graphics", "visualization"]
+
+[dependencies]
+eframe = { version = "0.37.0", features = ["glow"] }
+flate2 = "1.1.11"
+glam = "0.34.3"
+rayon = "1.12.0"
+rfd = "0.18.0"
+texture2ddecoder = "0.1.2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 3 # texture decoding is slow unoptimised
+
+[package.metadata.deb]
+name = "gta-model-viewer"
+maintainer = "nitech <https://nitech.dev>"
+section = "graphics"
+extended-description = "Native viewer for GTA V / FiveM resource files: drawables, fragments, drawable dictionaries and texture dictionaries."
+assets = [
+    ["target/release/gta-model-viewer", "usr/bin/", "755"],
+    ["packaging/linux/gta-model-viewer.desktop", "usr/share/applications/", "644"],
+    ["assets/icon-256.png", "usr/share/icons/hicolor/256x256/apps/gta-model-viewer.png", "644"],
+]

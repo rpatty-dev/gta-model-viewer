@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="sq"><rect x="80" y="80" width="864" height="864" rx="196"/></clipPath>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect x="80" y="80" width="864" height="864" fill="#000000"/>
+    <image x="32" y="32" width="960" height="960" xlink:href="emblem.png"/>
+    <rect x="80" y="80" width="864" height="864" fill="url(#sheen)"/>
+  </g>
+  <rect x="80.5" y="80.5" width="863" height="863" rx="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+</svg>

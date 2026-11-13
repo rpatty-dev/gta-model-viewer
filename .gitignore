@@ -1,0 +1,5 @@
+/target
+/GTA Model Viewer.app
+/dist
+*.dmg
+.DS_Store

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GTA Model Viewer
+Comment=View GTA V models and textures
+Exec=gta-model-viewer %F
+Icon=gta-model-viewer
+Terminal=false
+Categories=Graphics;3DGraphics;Viewer;
+MimeType=application/x-gta-ydr;application/x-gta-yft;application/x-gta-ydd;application/x-gta-ytd;

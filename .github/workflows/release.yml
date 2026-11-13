@@ -1,0 +1,67 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: TARGET=universal ./bundle-macos.sh --dmg
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: gta-model-viewer-*-macos.dmg
+
+  linux:
+    runs-on: ubuntu-22.04 # older glibc = wider distro support
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo build --release
+      - name: Package
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          cargo install cargo-deb --locked
+          cargo deb --no-build --output "gta-model-viewer_${V}_amd64.deb"
+          D="gta-model-viewer-$V-linux-x86_64"
+          mkdir -p "$D"
+          cp target/release/gta-model-viewer README.md LICENSE packaging/linux/gta-model-viewer.desktop "$D/"
+          cp assets/icon-256.png "$D/gta-model-viewer.png"
+          cp packaging/linux/install.sh "$D/"
+          tar czf "$D.tar.gz" "$D"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            gta-model-viewer_*_amd64.deb
+            gta-model-viewer-*-linux-x86_64.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".TrimStart("v")
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DVersion=$v" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path target\release\gta-model-viewer.exe, README.md, LICENSE -DestinationPath "dist\gta-model-viewer-$v-windows-x64-portable.zip"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
