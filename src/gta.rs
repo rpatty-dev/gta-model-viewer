@@ -16,14 +16,14 @@ pub enum Mat {
     Paint,
     Glass,
     Tire,
-    /// Paint with a livery texture blended over it by alpha (GTA `_sign_`/livery maps).
-    Livery,
     Emissive,
 }
 
 /// Per-material GTA shader parameters (names and defaults as in Sollumz's Shaders.xml).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shading {
+    /// DiffuseSampler2 / DiffuseExtraSampler: second layer blended over the first by its alpha (liveries)
+    pub tex2: Option<String>,
     pub bump: Option<String>,
     pub spec: Option<String>,
     /// vehicle paint layer 1..=7 (Primary, Secondary, Pearlescent, Wheel, Default, Trim, Dash); 0 = none
@@ -35,11 +35,15 @@ pub struct Shading {
     pub spec_fresnel: f32,
     pub spec_mask: [f32; 3],
     pub emissive: f32,
+    /// rage render bucket: 0 opaque, 1 alpha, 2 decal, 3 cutout
+    pub bucket: u8,
 }
 
 impl Default for Shading {
     fn default() -> Self {
         Shading {
+            tex2: None,
+            bucket: 0,
             bump: None,
             spec: None,
             layer: 0,
@@ -62,7 +66,8 @@ struct Shader {
 }
 
 /// Interleaved vertices: pos.xyz, normal.xyz, uv.xy, tangent.xyzw (model space, Z up).
-pub const STRIDE: usize = 12;
+/// pos.xyz, normal.xyz, uv.xy, tangent.xyzw, colour0.rgba (r = natural ambient, g = artificial ambient)
+pub const STRIDE: usize = 16;
 
 pub struct Mesh {
     pub verts: Vec<f32>,
@@ -87,12 +92,24 @@ fn shader_mat(name_hash: u32) -> Mat {
     } else if is(&["vehicle_tire", "vehicle_tire_emissive"]) {
         Mat::Tire
     } else if is(&[
+        // CodeWalker's emissive shader list (Renderable.cs)
+        "normal_spec_emissive",
+        "normal_spec_reflect_emissivenight",
+        "normal_spec_reflect_emissivenight_alpha",
         "emissive",
+        "emissive_clip",
         "emissive_speclum",
         "emissive_tnt",
         "emissivenight",
+        "emissivenight_geomnightonly",
         "emissivestrong",
+        "emissive_alpha",
+        "emissive_alpha_tnt",
         "emissive_additive_alpha",
+        "emissivenight_alpha",
+        "emissivestrong_alpha",
+        "decal_emissive_only",
+        "decal_emissivenight_only",
     ]) {
         Mat::Emissive
     } else {
@@ -368,6 +385,7 @@ fn shader(r: &Rsc, s: u64) -> Shader {
             .iter()
             .find(|&&(i, t, dp)| t == 0 && dp != 0 && hash(i) == joaat(want))
             .map(|&(_, _, dp)| r.cstr(r.u64(dp + 0x28)).to_ascii_lowercase())
+            .filter(|n| !n.is_empty() && n != "blank") // CodeWalker skips the "blank" placeholder
     };
     let vec = |want: &str| {
         params
@@ -375,23 +393,32 @@ fn shader(r: &Rsc, s: u64) -> Shader {
             .find(|&&(i, t, dp)| t > 0 && dp != 0 && hash(i) == joaat(want))
             .map(|&(_, _, dp)| [r.f32(dp), r.f32(dp + 4), r.f32(dp + 8)])
     };
-    let mut tex = ["diffusesampler", "texturesampler_layer0", "diffusesampler2"].iter().find_map(|w| tex_named(w));
+    let mut tex = ["diffusesampler", "platebgsampler", "texturesampler_layer0"].iter().find_map(|w| tex_named(w));
     if tex.is_none() {
         // terrain / prop shaders with unusual sampler names: first sampler that is not a utility map
-        let skip: Vec<u32> =
-            ["bumpsampler", "specsampler", "detailsampler", "normalsampler", "dirtsampler", "damagesampler"]
-                .iter()
-                .map(|s| joaat(s))
-                .collect();
+        let skip: Vec<u32> = [
+            "bumpsampler",
+            "specsampler",
+            "detailsampler",
+            "normalsampler",
+            "dirtsampler",
+            "damagesampler",
+            "diffusesampler2",
+        ]
+        .iter()
+        .map(|s| joaat(s))
+        .collect();
         tex = params
             .iter()
             .filter(|&&(i, t, dp)| t == 0 && dp != 0 && !skip.contains(&hash(i)))
             .map(|&(_, _, dp)| r.cstr(r.u64(dp + 0x28)).to_ascii_lowercase())
-            .find(|n| !n.is_empty());
+            .find(|n| !n.is_empty() && n != "blank");
     }
     let d = Shading::default();
     let mut sh = Shading {
-        bump: tex_named("bumpsampler"),
+        tex2: tex_named("diffusesampler2").or_else(|| tex_named("diffuseextrasampler")),
+        bucket: r.u8(s + 0x11),
+        bump: tex_named("bumpsampler").or_else(|| tex_named("platebgbumpsampler")),
         spec: tex_named("specsampler"),
         diffuse_color: vec("matdiffusecolor").unwrap_or(d.diffuse_color),
         bumpiness: vec("bumpiness").map_or(d.bumpiness, |v| v[0]),
@@ -408,10 +435,6 @@ fn shader(r: &Rsc, s: u64) -> Shader {
     if (x - 2.0).abs() < 1e-3 && (y - z).abs() < 1e-3 && (1.0..=7.0).contains(&y) {
         sh.layer = y.round() as u8;
         mat = Mat::Paint;
-    }
-    let livery = tex.as_deref().is_some_and(|t| ["livery", "sign", "lvr"].iter().any(|k| t.contains(k)));
-    if livery && mat == Mat::Paint {
-        mat = Mat::Livery;
     }
     Shader { tex, mat, shading: sh }
 }
@@ -478,7 +501,7 @@ fn geometry(r: &Rsc, g: u64, xf: Mat4, sh: Shader) -> Option<Mesh> {
         0 => o,
         s => s,
     };
-    let (pos, nrm, uv, tan) = (offs[0]?, offs[3], offs[6], offs[14]);
+    let (pos, nrm, uv, tan, col) = (offs[0]?, offs[3], offs[6], offs[14], offs[4]);
     if stride == 0 || vcount == 0 || pos.0 + comp_size(pos.1) > stride {
         return None;
     }
@@ -495,7 +518,10 @@ fn geometry(r: &Rsc, g: u64, xf: Mat4, sh: Shader) -> Option<Mesh> {
             let v = (Mat3::from_mat4(xf) * Vec3::new(t[0], t[1], t[2])).normalize_or(Vec3::X);
             [v.x, v.y, v.z, if t[3] < 0.0 { -1.0 } else { 1.0 }]
         });
-        verts.extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, t[0], t[1], tg[0], tg[1], tg[2], tg[3]]);
+        let c = get(col).unwrap_or([1.0, 0.0, 0.0, 1.0]);
+        verts.extend_from_slice(&[
+            p.x, p.y, p.z, n.x, n.y, n.z, t[0], t[1], tg[0], tg[1], tg[2], tg[3], c[0], c[1], c[2], c[3],
+        ]);
     }
     let icount = r.u32(ib + 8) as usize;
     let ib_raw = r.bytes(r.u64(ib + 0x10), icount * 2)?;

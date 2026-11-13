@@ -22,7 +22,7 @@ The builds are not code-signed. On macOS, right-click the app and choose Open th
 
 ## Features
 
-- GTA's own material model, the way Sollumz maps it: diffuse x `matDiffuseColor`, normal maps x `bumpiness`, spec maps x `specMapIntMask` x `specularIntensityMult`, gloss from `specularFalloffMult`, `specularFresnel`, emissive shaders, glass and tyres.
+- In-game look: the pixel shader is a port of CodeWalker's BasicPS, which is derived from R*'s shader disassembly. It covers diffuse with a DiffuseSampler2 layer (liveries), normal maps with a reconstructed z, spec maps (xy squared . specMapIntMask x specularIntensityMult, gloss = spec.a x specularFalloffMult), specularFresnel, vertex-colour ambient occlusion, emissive shaders and rage render buckets (opaque, cutout, decal, alpha).
 - Vehicle paint layers come from each material's `matDiffuseColor` (Primary, Secondary, Pearlescent, Wheel, Interior trim, Dashboard), coloured from the GTA carcols palette (159 colours, with Metallic, Matte, Metal and Chrome finishes). Livery and sign textures blend over the paint by alpha.
 - Shared texture library: right-click a `.ytd` such as `vehshare.ytd` and choose "Use as shared textures". It then loads on every start, so tyres, glass and generic vehicle textures resolve for every car. A model's own textures still win when names clash.
 - All LODs (High, Med, Low, VLow), plus turntable, wireframe, grid, contact shadow and a damped orbit camera.

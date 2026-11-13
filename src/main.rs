@@ -64,7 +64,7 @@ fn info(p: &Path) {
                     let named: Vec<_> = meshes.iter().filter_map(|m| m.tex.as_ref()).collect();
                     let found =
                         named.iter().filter(|n| a.textures.iter().any(|t| t.name.as_str() == n.as_str())).count();
-                    let paint = meshes.iter().filter(|m| matches!(m.mat, gta::Mat::Paint | gta::Mat::Livery)).count();
+                    let paint = meshes.iter().filter(|m| m.mat == gta::Mat::Paint).count();
                     if std::env::var_os("GTAV_DEBUG").is_some() {
                         let mut mats: Vec<String> =
                             meshes.iter().map(|m| format!("{:?}:{}", m.mat, m.tex.as_deref().unwrap_or("-"))).collect();
@@ -349,7 +349,7 @@ impl App {
         self.stats = (meshes.len(), v, t);
         let mut layers: Vec<u8> = meshes
             .iter()
-            .filter(|m| matches!(m.mat, gta::Mat::Paint | gta::Mat::Livery) && m.shading.layer != 5)
+            .filter(|m| m.mat == gta::Mat::Paint && m.shading.layer != 5)
             .map(|m| m.shading.layer)
             .collect();
         layers.sort_unstable();

@@ -41,6 +41,8 @@ struct MeshUniforms {
     has_tex: Option<UniformLocation>,
     has_bump: Option<UniformLocation>,
     has_spec: Option<UniformLocation>,
+    has_tex2: Option<UniformLocation>,
+    blend: Option<UniformLocation>,
     mat: Option<UniformLocation>,
     layer: Option<UniformLocation>,
     dcol: Option<UniformLocation>,
@@ -66,76 +68,101 @@ pub struct Renderer {
 
 const VS: &str = r#"#version 330 core
 layout(location=0) in vec3 a_pos; layout(location=1) in vec3 a_nrm; layout(location=2) in vec2 a_uv;
-layout(location=3) in vec4 a_tan;
-uniform mat4 u_mvp; out vec3 v_n; out vec2 v_uv; out vec3 v_p; out vec4 v_t;
-void main(){ v_n=a_nrm; v_uv=a_uv; v_p=a_pos; v_t=a_tan; gl_Position=u_mvp*vec4(a_pos,1.0); }"#;
+layout(location=3) in vec4 a_tan; layout(location=4) in vec4 a_col;
+uniform mat4 u_mvp; out vec3 v_n; out vec2 v_uv; out vec3 v_p; out vec4 v_t; out vec4 v_c;
+void main(){ v_n=a_nrm; v_uv=a_uv; v_p=a_pos; v_t=a_tan; v_c=a_col; gl_Position=u_mvp*vec4(a_pos,1.0); }"#;
 
-// GTA material model as Sollumz maps it: base = DiffuseSampler x matDiffuseColor (or the carcols
-// paint layer), normal = BumpSampler (green flipped) x bumpiness, specular = SpecSampler . specMapIntMask
-// x specularIntensityMult, glossiness = specularFalloffMult, fresnel = specularFresnel.
+// Port of CodeWalker's BasicPS (itself derived from R*'s shader disassembly) and its GlobalLighting:
+// diffuse x DiffuseSampler2 layer, alpha test 0.33 unless decal/alpha bucket, normal map xy with z
+// reconstructed and bitangent = cross(t, n) * t.w, spec map xy squared . specMapIntMask x
+// specularIntensityMult with gloss = spec.a x specularFalloffMult, ambient weighted by vertex colour
+// (r = natural, g = artificial). Vehicle paint comes from carcols via matDiffuseColor (Sollumz rule)
+// with a clearcoat reflection, which CodeWalker does not draw.
 const FS: &str = r#"#version 330 core
-in vec3 v_n; in vec2 v_uv; in vec3 v_p; in vec4 v_t;
-uniform sampler2D u_tex; uniform sampler2D u_bump; uniform sampler2D u_spec;
-uniform int u_has_tex; uniform int u_has_bump; uniform int u_has_spec; uniform int u_mat; uniform int u_layer;
+in vec3 v_n; in vec2 v_uv; in vec3 v_p; in vec4 v_t; in vec4 v_c;
+uniform sampler2D u_tex; uniform sampler2D u_bump; uniform sampler2D u_spec; uniform sampler2D u_tex2;
+uniform int u_has_tex; uniform int u_has_bump; uniform int u_has_spec; uniform int u_has_tex2;
+uniform int u_mat; uniform int u_layer; uniform int u_blend;
 uniform vec3 u_eye; uniform vec3 u_dcol; uniform vec3 u_smask;
-uniform vec4 u_params; // bumpiness, specIntensity, specFalloff, specFresnel
+uniform vec4 u_params; // bumpiness, specularIntensityMult, specularFalloffMult, specularFresnel
 uniform vec3 u_paints[8]; uniform int u_fins[8];
 out vec4 o;
+
+// midday EXTRASUNNY-like timecycle values, clamped like CodeWalker's non-HDR path
+const vec3 L = vec3(0.4472, 0.2236, 0.8660);
+const vec3 SUN = vec3(1.00, 0.95, 0.86);
+const vec3 SUN_AMB = vec3(0.12, 0.12, 0.13);
+const vec3 NAT_SKY = vec3(0.42, 0.47, 0.55);
+const vec3 NAT_GROUND = vec3(0.22, 0.21, 0.20);
+const vec3 ART = vec3(0.04, 0.04, 0.035);
+
 vec3 lin(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }
-vec3 sky(vec3 d){
-  vec3 top = mix(vec3(0.96,0.97,0.99), vec3(0.70,0.78,0.92), clamp(d.z,0.0,1.0));
-  return mix(vec3(0.30,0.30,0.31), top, smoothstep(-0.25,0.12,d.z));
+vec3 env(vec3 d){
+  vec3 top = mix(vec3(0.96,0.97,0.99), vec3(0.62,0.72,0.90), clamp(d.z,0.0,1.0));
+  return mix(vec3(0.28,0.27,0.26), top, smoothstep(-0.20,0.10,d.z));
 }
 void main(){
   vec3 v = normalize(u_eye - v_p);
   vec3 n = normalize(v_n);
-  if(dot(n,v) < 0.0) n = -n;
+  if(dot(n, v) < 0.0) n = -n;
+
+  vec4 c = u_has_tex==1 ? texture(u_tex, v_uv) : vec4(1.0);
+  if(u_mat==1){
+    vec3 paint = u_paints[u_layer];
+    c.rgb *= paint;
+  } else {
+    c.rgb *= u_dcol;
+  }
+  if(u_has_tex2==1){ vec4 c2 = texture(u_tex2, v_uv); c.rgb = mix(c.rgb, c2.rgb, c2.a); }
+  if(u_mat==2){ c.a = u_has_tex==1 ? max(c.a, 0.18) : 0.3; }
+  else if(u_blend==0){ if(u_has_tex==1 && c.a <= 0.33) discard; c.a = 1.0; }
+  else if(c.a <= 0.0) discard;
+
   if(u_has_bump==1){
-    vec3 tn = texture(u_bump, v_uv).rgb * 2.0 - 1.0;
-    tn.g = -tn.g;
-    tn.xy *= u_params.x;
+    vec2 nxy = texture(u_bump, v_uv).xy * 2.0 - 1.0;
+    vec2 bxy = nxy * max(u_params.x, 0.001);
+    float bz = sqrt(abs(1.0 - dot(nxy, nxy)));
     vec3 t = normalize(v_t.xyz - n * dot(n, v_t.xyz));
-    vec3 b = cross(n, t) * v_t.w;
-    n = normalize(mat3(t, b, n) * normalize(tn));
+    vec3 b = cross(t, n) * v_t.w;
+    n = normalize(t * bxy.x + b * bxy.y + n * bz);
   }
-  vec4 tx = u_has_tex==1 ? texture(u_tex, v_uv) : vec4(1.0);
-  float spec = u_params.y * (u_has_spec==1 ? dot(texture(u_spec, v_uv).rgb, u_smask) : 1.0);
-  float gloss = max(u_params.z, 1.0);
-  float fres = u_params.w;
-  float metal = 0.0; float alpha = 1.0;
-  vec3 base;
-  if(u_mat==1 || u_mat==4){
-    vec3 paint = lin(u_paints[u_layer]);
-    base = u_mat==4 && u_has_tex==1 ? mix(paint, lin(tx.rgb), tx.a) : paint * lin(tx.rgb);
+
+  vec4 sv = u_has_spec==1 ? texture(u_spec, v_uv) : vec4(0.1);
+  sv.xy *= sv.xy;
+  float spec = dot(sv.xyz, u_smask) * u_params.y;
+  float gloss = max(sv.w * u_params.z, 1.0);
+  float metal = 0.0;
+  float coat = 0.0;
+  if(u_mat==1){
     int fin = u_fins[u_layer];
-    if(fin==1){ spec *= 0.12; gloss = min(gloss, 10.0); }          // matte
-    else if(fin==2){ metal = 1.0; spec = max(spec, 0.8); gloss = 60.0; }   // brushed metal
-    else if(fin==3){ metal = 1.0; spec = 1.0; gloss = 900.0; }             // chrome
+    coat = 1.0;
+    if(fin==1){ spec *= 0.15; coat = 0.08; }
+    else if(fin==2){ metal = 1.0; spec = max(spec, 0.6); gloss = max(gloss, 60.0); }
+    else if(fin==3){ metal = 1.0; spec = 1.0; gloss = 1500.0; }
   }
-  else if(u_mat==2){ base = lin(tx.rgb * u_dcol) * 0.08; alpha = u_has_tex==1 ? tx.a : 0.3; spec = max(spec, 0.9); gloss = max(gloss, 300.0); }
-  else if(u_mat==3){ base = u_has_tex==1 ? lin(tx.rgb) * 0.8 : vec3(0.012); }
-  else {
-    if(u_has_tex==1 && tx.a < 0.33) discard;
-    base = (u_has_tex==1 ? lin(tx.rgb) : lin(vec3(0.66,0.66,0.69))) * u_dcol;
-  }
-  vec3 l = normalize(vec3(0.45,0.30,0.85));
-  vec3 h = normalize(l + v);
-  float ndl = max(dot(n,l), 0.0);
-  float ndh = max(dot(n,h), 0.0);
-  float fr = pow(1.0 - max(dot(n,v), 0.0), 5.0);
-  float f = mix(1.0, 0.04 + 0.96 * fr, fres);
+  if(u_mat==2){ spec = max(spec, 0.8); gloss = max(gloss, 400.0); coat = 1.0; }
+
+  vec3 base = lin(c.rgb);
+  float ndl = max(dot(n, L), 0.0);
+  float ndv = max(dot(n, v), 0.0);
+  float fr = pow(1.0 - ndv, 5.0);
+  float fresnel = u_params.w + (1.0 - u_params.w) * fr;
+  float ao = clamp(v_c.r, 0.0, 1.0);
+  float bf = n.z * 0.5 + 0.5;
+  vec3 diffuse = base * (1.0 - metal * 0.9);
+  vec3 col = diffuse * (SUN * ndl + SUN_AMB)
+           + diffuse * mix(NAT_GROUND, NAT_SKY, bf) * ao * 1.6
+           + diffuse * ART * clamp(v_c.g, 0.0, 1.0);
   vec3 tint = mix(vec3(1.0), base, metal);
-  float rough = clamp(1.0 - gloss / 512.0, 0.0, 1.0);
-  vec3 c = base * (sky(n) * 0.6 + ndl * 0.85) * (1.0 - metal * 0.9);
-  c += tint * pow(ndh, gloss) * min((gloss + 8.0) / 24.0, 6.0) * spec * ndl * mix(1.0, f, 0.5);
-  bool paint = u_mat==1 || u_mat==4;
-  // vehicle paint carries a clearcoat (enveff): sharp reflection independent of the base gloss
-  float env = paint ? spec * mix(0.10, 1.0, fr) * (u_fins[u_layer]==1 ? 0.15 : 1.0) : spec * f * (1.0 - rough * 0.85);
-  c += tint * sky(reflect(-v, n)) * mix(env, 0.9 * spec, metal);
-  if(u_mat==5) c += base * 2.0;
-  if(u_mat==2) alpha = clamp(max(alpha, 0.25) + fr * 0.6, 0.0, 0.94);
-  c = c / (1.0 + c * 0.12);
-  o = vec4(pow(c, vec3(1.0/2.2)), alpha);
+  vec3 h = normalize(L + v);
+  col += SUN * tint * spec * fresnel * pow(max(dot(n, h), 0.0), gloss) * (gloss + 8.0) / 25.0 * ndl;
+  vec3 refl = env(reflect(-v, n)) * tint;
+  col += refl * mix(coat * spec * mix(0.12, 1.0, fr), 0.85 * spec, metal) * mix(ao, 1.0, 0.5);
+  if(u_mat==5) col += base;
+  float alpha = c.a;
+  if(u_mat==2) alpha = clamp(alpha + fr * 0.55, 0.0, 0.95);
+  col = col / (1.0 + col * 0.1);
+  o = vec4(pow(col, vec3(1.0/2.2)), alpha);
 }"#;
 
 const LINE_VS: &str = r#"#version 330 core
@@ -176,6 +203,15 @@ fn program(gl: &glow::Context, vs: &str, fs: &str) -> Result<glow::Program, Stri
     }
 }
 
+/// 0 opaque/cutout, 1 decal, 2 alpha-blended (rage render buckets 0/3, 2, 1) and glass.
+fn pass(m: &GpuMesh) -> u8 {
+    match (m.mat, m.shading.bucket) {
+        (Mat::Glass, _) | (_, 1) => 2,
+        (_, 2) => 1,
+        _ => 0,
+    }
+}
+
 fn le_bytes(words: impl Iterator<Item = [u8; 4]>) -> Vec<u8> {
     words.flatten().collect()
 }
@@ -191,6 +227,8 @@ impl Renderer {
                 has_tex: loc("u_has_tex"),
                 has_bump: loc("u_has_bump"),
                 has_spec: loc("u_has_spec"),
+                has_tex2: loc("u_has_tex2"),
+                blend: loc("u_blend"),
                 mat: loc("u_mat"),
                 layer: loc("u_layer"),
                 dcol: loc("u_dcol"),
@@ -200,7 +238,7 @@ impl Renderer {
                 fins: loc("u_fins"),
             };
             gl.use_program(Some(prog));
-            for (i, n) in ["u_tex", "u_bump", "u_spec"].iter().enumerate() {
+            for (i, n) in ["u_tex", "u_bump", "u_spec", "u_tex2"].iter().enumerate() {
                 gl.uniform_1_i32(loc(n).as_ref(), i as i32);
             }
             gl.use_program(None);
@@ -314,7 +352,7 @@ impl Renderer {
                     &le_bytes(m.idx.iter().map(|i| i.to_le_bytes())),
                     glow::STATIC_DRAW,
                 );
-                for (loc, n, off) in [(0, 3, 0), (1, 3, 12), (2, 2, 24), (3, 4, 32)] {
+                for (loc, n, off) in [(0, 3, 0), (1, 3, 12), (2, 2, 24), (3, 4, 32), (4, 4, 48)] {
                     gl.enable_vertex_attrib_array(loc);
                     gl.vertex_attrib_pointer_f32(loc, n, glow::FLOAT, false, (STRIDE * 4) as i32, off);
                 }
@@ -330,8 +368,8 @@ impl Renderer {
                 });
             }
         }
-        // glass last so it blends over everything opaque
-        self.meshes.sort_by_key(|m| m.mat == Mat::Glass);
+        // CodeWalker pass order: opaque/cutout, then decals, then alpha + glass
+        self.meshes.sort_by_key(pass);
         self.set_grid(gl, grid_step);
         Ok(())
     }
@@ -390,14 +428,21 @@ impl Renderer {
             }
             let lookup = |n: &Option<String>| n.as_ref().and_then(|n| self.textures.get(n)).copied();
             for m in &self.meshes {
-                gl.depth_mask(m.mat != Mat::Glass);
+                let p = pass(m);
+                gl.depth_mask(p == 0);
+                if p == 1 {
+                    gl.enable(glow::POLYGON_OFFSET_FILL);
+                    gl.polygon_offset(-1.0, -1.0);
+                } else {
+                    gl.disable(glow::POLYGON_OFFSET_FILL);
+                }
+                gl.uniform_1_i32(u.blend.as_ref(), (p > 0) as i32);
                 let sh = &m.shading;
                 let shader_mat = match m.mat {
                     Mat::Default => 0,
                     Mat::Paint => 1,
                     Mat::Glass => 2,
                     Mat::Tire => 3,
-                    Mat::Livery => 4,
                     Mat::Emissive => 5,
                 };
                 gl.uniform_1_i32(u.mat.as_ref(), shader_mat);
@@ -406,7 +451,9 @@ impl Renderer {
                 gl.uniform_3_f32_slice(u.smask.as_ref(), &sh.spec_mask);
                 gl.uniform_4_f32(u.params.as_ref(), sh.bumpiness, sh.spec_intensity, sh.spec_falloff, sh.spec_fresnel);
                 for (unit, (tex, flag)) in
-                    [(&m.tex, &u.has_tex), (&sh.bump, &u.has_bump), (&sh.spec, &u.has_spec)].into_iter().enumerate()
+                    [(&m.tex, &u.has_tex), (&sh.bump, &u.has_bump), (&sh.spec, &u.has_spec), (&sh.tex2, &u.has_tex2)]
+                        .into_iter()
+                        .enumerate()
                 {
                     let t = lookup(tex);
                     gl.active_texture(glow::TEXTURE0 + unit as u32);
@@ -417,6 +464,7 @@ impl Renderer {
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_INT, 0);
             }
             gl.active_texture(glow::TEXTURE0);
+            gl.disable(glow::POLYGON_OFFSET_FILL);
             if f.wire {
                 gl.polygon_mode(glow::FRONT_AND_BACK, glow::FILL);
             }
