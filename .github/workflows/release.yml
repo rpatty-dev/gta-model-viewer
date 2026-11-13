@@ -46,22 +46,22 @@ jobs:
             gta-model-viewer-*-linux-x86_64.tar.gz
 
   windows:
-    runs-on: windows-latest
+    runs-on: ubuntu-22.04 # cross-built like packaging/cross-build.sh: MinGW + msitools (wixl)
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64 wixl zip
+      - run: cargo build --release --target x86_64-pc-windows-gnu
       - name: Package
-        shell: pwsh
         run: |
-          $v = "$env:GITHUB_REF_NAME".TrimStart("v")
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
-          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc "/DVersion=$v" packaging\windows\installer.iss
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Compress-Archive -Path target\release\gta-model-viewer.exe, README.md, LICENSE -DestinationPath "dist\gta-model-viewer-$v-windows-x64-portable.zip"
+          V="${GITHUB_REF_NAME#v}"
+          EXE=target/x86_64-pc-windows-gnu/release/gta-model-viewer.exe
+          mkdir -p dist
+          wixl -a x64 -D Version="$V" -D Exe="$EXE" -D Icon=assets/icon.ico -o "dist/gta-model-viewer-$V-windows-x64.msi" packaging/windows/installer.wxs
+          zip -qj "dist/gta-model-viewer-$V-windows-x64-portable.zip" "$EXE" README.md LICENSE
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

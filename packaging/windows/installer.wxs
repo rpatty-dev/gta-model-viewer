@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI installer. Build anywhere with msitools:
+     wixl -a x64 -D Version=x.y.z -D Exe=path/to/gta-model-viewer.exe -D Icon=assets/icon.ico -o setup.msi packaging/windows/installer.wxs -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="GTA Model Viewer" Language="1033" Version="$(var.Version)" Manufacturer="nitech"
+           UpgradeCode="6B0F3A4E-8E6B-4C1F-9C55-7A1C2E3D4F50">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="GTA Model Viewer" Manufacturer="nitech"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of GTA Model Viewer is already installed."/>
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes"/>
+    <Icon Id="AppIcon" SourceFile="$(var.Icon)"/>
+    <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/rpatty-dev/gta-model-viewer"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="GTA Model Viewer">
+          <Component Id="App" Guid="2A8C7F21-4B1D-4E7A-9C3B-1F6E2D5A8B01" Win64="yes">
+            <File Id="AppExe" Name="gta-model-viewer.exe" Source="$(var.Exe)" KeyPath="yes"/>
+            <File Id="AppIco" Name="icon.ico" Source="$(var.Icon)"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\GTAModelViewer.Resource" Value="GTA V Resource" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\GTAModelViewer.Resource\DefaultIcon" Value="[INSTALLDIR]icon.ico" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\GTAModelViewer.Resource\shell\open\command" Value="&quot;[INSTALLDIR]gta-model-viewer.exe&quot; &quot;%1&quot;" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\.ydr\OpenWithProgids" Name="GTAModelViewer.Resource" Value="" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\.yft\OpenWithProgids" Name="GTAModelViewer.Resource" Value="" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\.ydd\OpenWithProgids" Name="GTAModelViewer.Resource" Value="" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\.ytd\OpenWithProgids" Name="GTAModelViewer.Resource" Value="" Type="string"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="MenuShortcut" Guid="7D3E9A54-0C2B-4F8E-A1D6-3B9C5E7F2A02" Win64="yes">
+          <Shortcut Id="StartMenu" Name="GTA Model Viewer" Target="[INSTALLDIR]gta-model-viewer.exe"
+                    WorkingDirectory="INSTALLDIR" Icon="AppIcon"/>
+          <RegistryValue Root="HKCU" Key="Software\GTAModelViewer" Name="menu" Value="1" Type="integer" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="GTA Model Viewer" Level="1">
+      <ComponentRef Id="App"/>
+      <ComponentRef Id="MenuShortcut"/>
+    </Feature>
+  </Product>
+</Wix>

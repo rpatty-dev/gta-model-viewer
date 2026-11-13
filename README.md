@@ -14,11 +14,11 @@ Grab the installer for your platform from [Releases](https://github.com/rpatty-d
 | Platform | File |
 |----------|------|
 | macOS (Apple silicon + Intel) | `gta-model-viewer-<version>-macos.dmg` |
-| Windows 10/11 x64 | `gta-model-viewer-<version>-windows-setup.exe` (or the portable `.zip`) |
+| Windows 10/11 x64 | `gta-model-viewer-<version>-windows-x64.msi` (or the portable `.zip`) |
 | Debian / Ubuntu | `gta-model-viewer_<version>_amd64.deb` |
 | Other Linux x64 | `gta-model-viewer-<version>-linux-x86_64.tar.gz`, then run `./install.sh` |
 
-The builds are not code-signed. On macOS, right-click the app and choose Open the first time. On Windows, choose More info > Run anyway.
+The builds are not code-signed. On macOS, right-click the app and choose Open the first time. On Windows, SmartScreen may warn: choose More info > Run anyway.
 
 ## Features
 
@@ -60,7 +60,14 @@ cargo build --release
 ./bundle-macos.sh --dmg                             # macOS app bundle + disk image
 ```
 
-Linux needs `libxkbcommon-dev libgl1-mesa-dev libwayland-dev`. To publish a release, push a `v*` tag. CI then builds the DMG, the Windows installer, the `.deb` and the tarball.
+Linux needs `libxkbcommon-dev libgl1-mesa-dev libwayland-dev`.
+
+Release artifacts:
+
+- macOS: `TARGET=universal ./bundle-macos.sh --dmg`
+- Linux and Windows from macOS or Linux: `packaging/cross-build.sh`. It needs zig, cargo-zigbuild, cargo-deb, mingw-w64 and msitools.
+
+Pushing a `v*` tag makes CI build all of them.
 
 ## Credits
 

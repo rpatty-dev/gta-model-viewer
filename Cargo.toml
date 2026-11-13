@@ -30,6 +30,8 @@ opt-level = 3 # texture decoding is slow unoptimised
 name = "gta-model-viewer"
 maintainer = "nitech <https://nitech.dev>"
 section = "graphics"
+# winit/glutin dlopen X11/Wayland at runtime; these are the hard link-time needs
+depends = "libc6 (>= 2.31), libgcc-s1, libgl1, libegl1, libxkbcommon0"
 extended-description = "Native viewer for GTA V / FiveM resource files: drawables, fragments, drawable dictionaries and texture dictionaries."
 assets = [
     ["target/release/gta-model-viewer", "usr/bin/", "755"],
