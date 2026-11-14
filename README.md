@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.gif" alt="GTA Model Viewer" width="800">
+</p>
+
 # GTA Model Viewer
 
 Fast native viewer and FiveM optimiser for GTA V resources. Runs on macOS, Linux and Windows.
