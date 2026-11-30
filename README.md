@@ -79,4 +79,4 @@ Binary layouts follow [CodeWalker](https://github.com/dexyfex/CodeWalker). Shade
 
 Not affiliated with Rockstar Games or Take-Two Interactive. No game assets are included.
 
-MIT licensed. Built by [nitech](https://nitech.dev).
+MIT licensed. Built by [Percy](https://percyweb.space).
